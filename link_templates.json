@@ -1,0 +1,38 @@
+[
+  {
+    "key": "scopus",
+    "url": "https://www.scopus.com/sourceid/{source_id}"
+  },
+  {
+    "key": "scopus",
+    "url": "https://www.scopus.com/sources"
+  },
+  {
+    "key": "scimago",
+    "url": "https://www.scimagojr.com/journalsearch.php?clean=0&tip=sid&q={issn_any_h}"
+  },
+  {
+    "key": "scimago",
+    "url": "https://www.scimagojr.com/journalsearch.php?clean=0&tip=jou&q={title_q}"
+  },
+  {
+    "key": "clarivate",
+    "url": "https://mjl.clarivate.com/search-results?issn={issn_any_h}"
+  },
+  {
+    "key": "issn_portal",
+    "url": "https://portal.issn.org/resource/ISSN/{issn_any_h}"
+  },
+  {
+    "key": "doaj",
+    "url": "https://doaj.org/toc/{issn_any_h}"
+  },
+  {
+    "key": "crossref",
+    "url": "https://api.crossref.org/journals/{issn_any_h}"
+  },
+  {
+    "key": "openalex",
+    "url": "https://api.openalex.org/sources/issn:{issn_any_h}"
+  }
+]

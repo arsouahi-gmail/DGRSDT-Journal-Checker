@@ -1,0 +1,12 @@
+# Ensure text files normalize line endings
+* text=auto eol=lf
+*.py text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+
+# Explicit binary files (never convert line endings)
+*.sqlite binary
+*.pdf binary
+*.xlsx binary
+*.xls binary

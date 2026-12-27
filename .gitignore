@@ -1,0 +1,45 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+
+# Database temporary and backup files
+*.sqlite.old
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.build.sqlite
+dgrsdt_compact.sqlite
+data/_corrupt/
+data/download_report.json
+data/audit_report.json
+data/audit_report.html
+data/audit_sample.sqlite
+data/manifest.json
+data/unclassified_files.json
+
+# PyInstaller / Build artifacts
+build/
+dist/
+*.spec
+
+# User overrides & local caches
+options.json
+data/file_settings.json
+
+# Operating System files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDEs and Editors
+.vscode/
+.idea/
+*.swp
+*.swo

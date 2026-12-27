@@ -1,0 +1,67 @@
+{
+  "portal_index_url": "https://vspgrsh.univ-guelma.dz/fr/content/revues-scientifiques",
+  "expected_years": [2025, 2024, 2023, 2022, 2021, 2020, 2019],
+  "omit_category_c_before_year": 2021,
+
+  "category_hierarchy": {
+    "A+": 100,
+    "A": 90,
+    "B_SCOPUS": 70,
+    "B_NON_SCOPUS": 50,
+    "C": 30,
+    "NON_CLASSEE": 0,
+    "PREDATORY": -1
+  },
+
+  "domain_eligibility": {
+    "ST": {
+      "minimum_required": "B_SCOPUS",
+      "acceptable_categories": ["A+", "A", "B_SCOPUS"],
+      "unacceptable_categories": ["B_NON_SCOPUS", "C", "PREDATORY"],
+      "rule_explanation": "En Sciences et Technologies (ST), l'article doit être au minimum en Catégorie B (Scopus). La Catégorie A (ou A+) est de rang supérieur et donc pleinement recevable (qui peut le plus peut le moins). Les bases B hors Scopus et la Catégorie C ne sont pas recevables en ST."
+    },
+    "SHS": {
+      "minimum_required": "C",
+      "acceptable_categories": ["A+", "A", "B_SCOPUS", "B_NON_SCOPUS", "C"],
+      "unacceptable_categories": ["PREDATORY"],
+      "rule_explanation": "En Sciences Humaines et Sociales (SHS), le seuil minimal requis est la Catégorie C. Toutes les catégories supérieures (A+, A, B-Scopus, B hors Scopus) sont donc recevables."
+    }
+  },
+
+  "url_templates": {
+    "CAT_A": "https://dgrsdt.dz/storage/revue/A/{year}/A.pdf",
+    "CAT_A_PLUS": "https://dgrsdt.dz/storage/revue/A/{year}/A_PLUS.pdf",
+    "CAT_B": "https://dgrsdt.dz/storage/revue/B/{year}/{filename}.pdf",
+    "CAT_C": "https://dgrsdt.dz/storage/revue/C/{year}/C.pdf",
+    "PREDATORY": "https://dgrsdt.dz/storage/revue/predatrices/{year}/{filename}.pdf"
+  },
+
+  "category_b_sources": {
+    "standard_shs": [
+      {"name": "ABDC", "domain": "SHS"},
+      {"name": "ERIH_PLUS", "domain": "SHS"},
+      {"name": "Journal_quality_list", "domain": "SHS"},
+      {"name": "AERES", "domain": "SHS"},
+      {"name": "CNRS", "domain": "SHS"},
+      {"name": "Financial_Times", "domain": "SHS"}
+    ],
+    "standard_all": [
+      {"name": "De_Gruyter", "domain": "ALL"}
+    ]
+  },
+
+  "submission_windows": [
+    {"year": 2025, "start": "2026-07-30", "end": null, "label": "À partir du 30/07/2026 (Note 301/DGRSDT/2026)"},
+    {"year": 2024, "start": "2025-05-25", "end": "2026-07-29", "label": "25/05/2025 au 29/07/2026"},
+    {"year": 2023, "start": "2024-04-15", "end": "2025-05-24", "label": "15/04/2024 au 24/05/2025"},
+    {"year": 2022, "start": "2023-02-01", "end": "2024-04-14", "label": "01/02/2023 au 14/04/2024"},
+    {"year": 2021, "start": "2021-02-01", "end": "2023-01-31", "label": "01/02/2021 au 31/01/2023"},
+    {"year": 2020, "start": "2020-11-15", "end": "2021-01-31", "label": "15/11/2020 au 31/01/2021"},
+    {"year": 2019, "start": "2019-05-15", "end": "2020-11-14", "label": "15/05/2019 au 14/11/2020"}
+  ],
+
+  "regulatory_dates": {
+    "st_scopus_only_effective": "2025-01-05",
+    "non_scopus_b_free_only_effective": "2025-05-26"
+  }
+}
