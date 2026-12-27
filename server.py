@@ -63,6 +63,75 @@ def ensure_database():
 
 
 # ==============================================================================
+# CATEGORY C (Arrêté n° 442 du 22/04/2021) — loaded from a small text file
+# ==============================================================================
+
+C_PATH = APP_DIR / "categorie_c_442.psv"
+C_EFFECTIVE = date(2021, 4, 22)
+C_YEARS = (2021, 2022, 2023, 2024, 2025)  # assumes no later amendment
+ASJP_URL = "https://www.asjp.cerist.dz/en/PresentationRevue/"
+
+
+def _clean_issn(v: str) -> str:
+    # a few e-ISSNs are printed with their two halves reversed in the arrêté
+    if v[4:] in ("2716", "2773"):
+        return v[4:] + v[:4]
+    return v
+
+
+def load_category_c() -> Dict[int, str]:
+    """Adds the list to the database once; returns {journal_id: ASJP url}."""
+    links: Dict[int, str] = {}
+    if not C_PATH.exists() or not DB_PATH.exists():
+        print("✗ Category C not loaded (file or database missing)")
+        return links
+    conn = sqlite3.connect(DB_PATH)
+    with conn:
+        done = conn.execute("SELECT 1 FROM journal_listings WHERE sub_source = 'ARRETE_442' LIMIT 1").fetchone()
+        fid = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM list_files").fetchone()[0]
+        if not done:
+            conn.execute("INSERT INTO list_files VALUES (?, 2021, 'C', 'ARRETE_442', 0, 'ALL', ?)",
+                         (fid, "Arrete-n-442-du-22-avril-2021.pdf"))
+        lines = [l for l in C_PATH.read_text(encoding="utf-8").splitlines() if l.strip()]
+        for n, line in enumerate(lines, 1):
+            title, issn, eissn, asjp, pub = line.split("|")
+            key = normalize_name(title)
+            issn, eissn = _clean_issn(issn), _clean_issn(eissn)
+            if not pub.startswith(("المدرسة", "مدرسة", "مركز", "المركز", "المجلس", "جامعة", "الجمعية", "مؤسسة")):
+                pub = "جامعة " + pub
+            codes = [c for c in (issn, eissn) if c]
+            ph = ",".join("?" * len(codes))
+            row = conn.execute(f"SELECT id, title, publisher FROM journals WHERE issn IN ({ph}) OR eissn IN ({ph}) LIMIT 1",
+                               codes + codes).fetchone()
+            if done:
+                if row:
+                    links[row[0]] = ASJP_URL + asjp
+                    _CTX.setdefault("c_titles", {})[key] = row[0]
+                continue
+            # index the Arabic-normalised title too, so أ / إ / آ match plain ا
+            indexed = f"{title} {normalize_name(title)}"
+            if row:
+                jid, old_title, old_pub = row
+                conn.execute("INSERT INTO journals_fts(journals_fts, rowid, title, publisher) VALUES('delete', ?, ?, ?)",
+                             (jid, old_title, old_pub))
+                indexed = f"{old_title} {indexed}"
+                pub_idx = old_pub
+            else:
+                jid = conn.execute("INSERT INTO journals (title, title_norm, publisher, issn, eissn) VALUES (?, ?, ?, ?, ?)",
+                                   (title, normalize_name(title), pub, issn or None, eissn or None)).lastrowid
+                pub_idx = pub
+            conn.execute("INSERT INTO journals_fts(rowid, title, publisher) VALUES (?, ?, ?)", (jid, indexed, pub_idx))
+            for year in C_YEARS:
+                conn.execute("INSERT INTO journal_listings (journal_id, list_year, category, sub_source, is_scopus, domain, file_id, page, n) "
+                             "VALUES (?, ?, 'C', 'ARRETE_442', 0, 'ALL', ?, NULL, ?)", (jid, year, fid, n))
+            links[jid] = ASJP_URL + asjp
+            _CTX.setdefault("c_titles", {})[key] = jid
+    conn.close()
+    print(f"✓ Category C: {len(links)} journals (Arrêté 442)")
+    return links
+
+
+# ==============================================================================
 # 2. CONFIGURATION & REGULATORY DATES
 # ==============================================================================
 
@@ -107,7 +176,7 @@ DEFAULT_LINKS = [
 OMIT_C_BEFORE_YEAR = int(CATALOG.get("omit_category_c_before_year", 2021))
 OMITTED_C_NOTICE = (
     f"Information : les revues de Catégorie C antérieures à {OMIT_C_BEFORE_YEAR} "
-    "sont temporairement omises (annexes scannées — OCR ultérieur)."
+    "ne sont pas encore intégrées (ancien arrêté n° 586 de 2018)."
 )
 
 GUIDE_TXT = {
@@ -250,6 +319,7 @@ def get_db():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ensure_database()
+    _CTX["asjp"] = load_category_c()
     conn = get_db()
     PRED_INDEX.build(conn)
 
@@ -460,6 +530,9 @@ def format_journal_payload(j_row: dict, listings: List[dict], scopus_meta: Tuple
 
     for y in years:
         ents = by_year.get(y, [])
+        # arrêté 442 does not cover articles submitted before its signature
+        if y == ref_year and sub_dt and sub_dt < C_EFFECTIVE:
+            ents = [e for e in ents if e["sub_source"] != "ARRETE_442"]
         # Filter pre-matched hits for the given year
         found_pubs = {}
         for p_name, (p_year, meta) in pred_hits_all.items():
@@ -485,8 +558,13 @@ def format_journal_payload(j_row: dict, listings: List[dict], scopus_meta: Tuple
             if fid:
                 item["refs"].append({"id": fid, "file": fname, "page": page, "n": n, "src": f"PREDATORY_PUBLISHER {p_name} ({p_yr})"})
 
+        c_unknown = (not ents and not hits_labels and any(l["sub_source"] == "ARRETE_442" for l in listings)
+                     and (y < 2021 or (y == ref_year and sub_dt is not None and sub_dt < C_EFFECTIVE)))
         for dom in ("ST", "SHS"):
             info = build_regulatory_note(ents, hits_labels, dom, sub_dt if y == ref_year else None, y)
+            if c_unknown:
+                info = {"badge": "Catégorie C avant le 22/04/2021 : à vérifier", "color": "gray",
+                        "note": "L'ancien arrêté n° 586 (2018) n'est pas encore intégré.", "citations": []}
             st = _STATUS_MAP.get(info["color"], "ok")
             item[dom] = {"status": "nodata" if item["nodata"] else st, "badge": info["badge"]}
             if y == ref_year:
@@ -512,7 +590,8 @@ def format_journal_payload(j_row: dict, listings: List[dict], scopus_meta: Tuple
             "predatory_now": ref_item["pred_journal"] or bool(ref_item["pred_publishers"]),
             "title_collision_years": collision
         },
-        "links": _journal_links(issn, eissn, title, sc_id),
+        "links": _journal_links(issn, eissn, title, sc_id)
+                 + ([{"key": "asjp", "url": _CTX["asjp"][j_row["id"]]}] if j_row["id"] in _CTX.get("asjp", {}) else []),
         "scopus_pub": sc_pub, "scopus_active": sc_active,
     }
 
@@ -632,6 +711,8 @@ def api_batch(req: BatchRequest):
             j = conn.execute("SELECT * FROM journals WHERE issn = ? OR eissn = ? LIMIT 1", (iss, iss)).fetchone()
         else:
             j = conn.execute("SELECT * FROM journals WHERE title_norm = ? LIMIT 1", (normalize_name(item),)).fetchone()
+            if not j and normalize_name(item) in _CTX.get("c_titles", {}):
+                j = conn.execute("SELECT * FROM journals WHERE id = ?", (_CTX["c_titles"][normalize_name(item)],)).fetchone()
 
         if not j:
             out.append({"input": item, "found": False})
@@ -707,6 +788,30 @@ def api_check_url(url: str = Query(..., min_length=3)):
 
     verdict = "listed" if matches else ("suspect" if signals else "no_match")
     return {"host": host, "registrable": reg, "matches": matches, "signals": signals, "verdict": verdict, "db_has_urls": True}
+
+@app.get("/api/list")
+def api_list(year: int = 2025, cat: str = Query("C", pattern="^(A|B|C|PREDATORY)$"),
+             q: str = "", page: int = Query(1, ge=1)):
+    cats = {"A": ("A", "A+"), "PREDATORY": ("PREDATORY_JOURNAL",)}.get(cat, (cat,))
+    where = f"l.list_year = ? AND l.category IN ({','.join('?' * len(cats))})"
+    params = [year, *cats]
+    if q.strip():
+        issn = is_partial_or_full_issn(q)
+        if issn:
+            where += " AND (j.issn GLOB ? OR j.eissn GLOB ?)"
+            params += [issn + "*"] * 2
+        elif build_fts_query(q):
+            where += " AND j.id IN (SELECT rowid FROM journals_fts WHERE journals_fts MATCH ?)"
+            params.append(build_fts_query(q))
+    base = f"FROM journal_listings l JOIN journals j ON j.id = l.journal_id WHERE {where}"
+    conn = get_db()
+    total = conn.execute(f"SELECT COUNT(DISTINCT j.id) {base}", params).fetchone()[0]
+    rows = conn.execute(f"SELECT j.title, j.publisher, j.issn, j.eissn {base} GROUP BY j.id "
+                        "ORDER BY j.title COLLATE NOCASE LIMIT 50 OFFSET ?", params + [(page - 1) * 50]).fetchall()
+    conn.close()
+    return {"total": total, "pages": max(1, -(-total // 50)),
+            "rows": [[r[0], r[1] or "", _fmt_issn(r[2]), _fmt_issn(r[3])] for r in rows]}
+
 
 @app.get("/api/meta")
 def api_meta():

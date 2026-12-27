@@ -179,7 +179,7 @@ textarea.big{width:100%;min-height:130px;border:1px solid var(--line);border-rad
   .vgrid{grid-template-columns:1fr}
 }
 @media print{
-  body.print-modal>*:not(.ov){display:none!important}
+  body.print-modal>*:not(#modalRoot){display:none!important}
   body.print-modal .ov{position:static;background:none;padding:0}
   body.print-modal .modal{box-shadow:none;border:0;width:100%}
   body.print-modal .noprint{display:none!important}
@@ -203,6 +203,8 @@ textarea.big{width:100%;min-height:130px;border:1px solid var(--line);border-rad
       <button data-tool="url">🌐 <span data-i18n="t_url"></span></button>
       <button data-tool="pub">🔍 <span data-i18n="t_pub"></span></button>
       <button data-tool="src">📚 <span data-i18n="t_src"></span></button>
+      <button data-tool="help">🛡️ <span class="xl" data-x="help"></span></button>
+      <button data-tool="list">📑 <span class="xl" data-x="list"></span></button>
       <button data-tool="guide">📅 <span data-i18n="t_guide"></span></button>
     </div>
   </div>
@@ -223,6 +225,7 @@ textarea.big{width:100%;min-height:130px;border:1px solid var(--line);border-rad
     <div class="chips" id="catChips"></div>
     <div class="examples"><span data-i18n="examples"></span> <a data-ex="solitons">solitons</a><a data-ex="0028-0836">0028-0836</a><a data-ex="MDPI">MDPI</a><a data-ex="Elsevier">Elsevier</a></div>
     <div class="muted" id="refLine" style="font-size:12.5px;margin-top:6px"></div>
+    <div class="muted" id="cNote" style="font-size:12.5px;margin-top:4px"></div>
   </section>
 
   <div class="layout">
@@ -364,6 +367,12 @@ async function doSearch(){
   if(dt) p.set('submission_date', dt);
 
   $('#results').innerHTML = `<div class="empty">${esc(t('online_loading'))}</div>`;
+  const cNotes = {
+    fr: "Catégorie C : arrêté n° 442, applicable aux articles soumis à partir du 22/04/2021. La liste antérieure (arrêté n° 586) n’est pas encore intégrée.",
+    en: "Category C: Order no. 442, for articles submitted from 22/04/2021. The earlier list (Order no. 586) is not included yet.",
+    ar: "الصنف ج: القرار رقم 442، للمقالات المرسلة ابتداءً من 22/04/2021. القائمة السابقة (القرار 586) غير مدرجة بعد."
+  };
+  $('#cNote').textContent = (S.category === 'ALL' || S.category === 'C') ? (cNotes[$('#lang').value] || cNotes.fr) : '';
   try {
     const res = await (await fetch('/api/journals?' + p)).json();
     S.results = res.results || [];
@@ -477,7 +486,8 @@ function renderBody(j){
       <div class="links">
         ${j.links.map(l => `<a class="lk" href="${esc(l.url)}" target="_blank" rel="noopener">🔗 ${esc(l.key.toUpperCase())}</a>`).join('')}
       </div>
-      <p class="muted">${esc(t('sc_pub'))} : <b>${esc(j.scopus_pub || t('sc_unknown'))}</b> ${j.scopus_active ? `(${esc(j.scopus_active)})` : ''}</p>
+      <p class="muted">${esc(t('sc_pub'))} : <b>${esc(j.scopus_pub || t('sc_unknown'))}</b> ${j.scopus_active ? `(${esc(j.scopus_active)})` : ''}
+      ${(j.scopus_pub || j.publisher) ? `<button class="btn sm" data-pubcheck="${esc(j.scopus_pub || j.publisher)}">🔍 ${esc(t('t_pub'))}</button>` : ''}</p>
 
       <h5 style="margin-top:14px">${esc(t('sec_online'))}</h5>
       <button class="btn sm" onclick="loadOnline('${esc(j.id)}')">🌐 ${esc(t('online_btn'))}</button>
@@ -593,6 +603,7 @@ async function checkSite(id){
 
   try {
     const res = await (await fetch('/api/check_url?url=' + encodeURIComponent(u))).json();
+    if(!S.online[id]) await loadOnline(id);
     let off = S.online[id] ? S.online[id].home : null;
     let crossMsg = '';
     if(off){
@@ -631,7 +642,7 @@ function favModal(){
       `).join('')}
     </table></div>`;
   }
-  openModal(t('fav_title'), h, '', S.fav.length ? `<button class="btn sm" onclick="S.fav=[]; localStorage.setItem('fav','[]'); updateCounts(); favModal();">${esc(t('clear'))}</button>` : '');
+  openModal(t('fav_title'), h, '', S.fav.length ? `<button class="btn sm" onclick="printModal()">🖨️ ${esc(t('print'))}</button><button class="btn sm" onclick="S.fav=[]; localStorage.setItem('fav','[]'); updateCounts(); favModal();">${esc(t('clear'))}</button>` : '');
 }
 
 function cmpModal(){
@@ -645,7 +656,7 @@ function cmpModal(){
     <tr><th>ST</th>${cols.map(j => `<td><span class="pill ${j.reference.ST.status}">${j.reference.ST.status}</span><br><small>${esc(j.reference.ST.badge)}</small></td>`).join('')}</tr>
     <tr><th>SHS</th>${cols.map(j => `<td><span class="pill ${j.reference.SHS.status}">${j.reference.SHS.status}</span><br><small>${esc(j.reference.SHS.badge)}</small></td>`).join('')}</tr>
   </table></div>`;
-  openModal(t('cmp_title'), h, '', `<button class="btn sm" onclick="window.print()">🖨️ ${esc(t('print'))}</button>`);
+  openModal(t('cmp_title'), h, '', `<button class="btn sm" onclick="printModal()">🖨️ ${esc(t('print'))}</button>`);
 }
 
 function batchModal(){
@@ -772,6 +783,8 @@ $('#popTools').onclick = e => {
   if(!b) return;
   $('#popTools').classList.add('hidden');
   const act = b.getAttribute('data-tool');
+  if(act === 'help') helpModal();
+  if(act === 'list') listModal();
   if(act === 'batch') batchModal();
   if(act === 'url') urlModal();
   if(act === 'pub') pubModal();
@@ -798,6 +811,69 @@ $('#btnExport').onclick = () => {
 applyTheme();
 applyLang();
 updateCounts();
+</script>
+<button id="fab" class="btn primary" style="position:fixed;bottom:16px;inset-inline-end:16px;border-radius:999px;z-index:5">📅 DGRSDT ?</button>
+<script>
+const X = {
+  fr: { help:'Éviter revues miroirs et prédatrices', list:'Parcourir les listes complètes', filter:'Filtrer par titre ou ISSN…', pred:'Prédatrices',
+    h1:'Quelle différence ?', d1:'Une revue miroir (détournée) copie le nom et l’ISSN d’une vraie revue sur un faux site. Une revue prédatrice existe sous son propre nom mais publie contre paiement sans évaluation sérieuse.',
+    h2:'Avant d’envoyer un article', c:['Un ISSN ne prouve rien : il se copie.','Partez du lien donné par Scopus, Web of Science, DOAJ ou le portail ISSN, pas d’un moteur de recherche.','Vérifiez que les DOI d’articles récents mènent au même site.','Méfiez-vous d’un domaine récent ou différent du site officiel.','Refusez les promesses d’acceptation rapide et les invitations insistantes par courriel.','Vérifiez la revue ET l’éditeur dans les listes prédatrices.'],
+    h3:'Ce que fait cet outil', d3:'Il compare titres, ISSN, éditeurs et adresses aux listes DGRSDT et, pour le domaine officiel, à OpenAlex. « Aucune correspondance » ne garantit pas qu’un site est sûr.',
+    s:'Confirmez toujours dans Scopus (scopus.com/sources) ou un autre index reconnu.' },
+  en: { help:'Avoid hijacked and predatory journals', list:'Browse the full lists', filter:'Filter by title or ISSN…', pred:'Predatory',
+    h1:'What is the difference?', d1:'A hijacked (mirror) journal copies the name and ISSN of a real journal onto a fake site. A predatory journal exists under its own name but publishes for money without serious review.',
+    h2:'Before submitting', c:['An ISSN proves nothing: it can be copied.','Start from the link given by Scopus, Web of Science, DOAJ or the ISSN portal, not from a search engine.','Check that DOIs of recent articles lead to the same site.','Be wary of a recent domain or one that differs from the official site.','Refuse promises of fast acceptance and insistent email invitations.','Check both the journal AND the publisher in the predatory lists.'],
+    h3:'What this tool does', d3:'It compares titles, ISSNs, publishers and addresses with the DGRSDT lists and, for the official domain, with OpenAlex. “No match” does not guarantee that a site is safe.',
+    s:'Always confirm in Scopus (scopus.com/sources) or another recognised index.' },
+  ar: { help:'تجنب المجلات المزيفة والمفترسة', list:'تصفح القوائم الكاملة', filter:'ابحث بالعنوان أو ISSN…', pred:'المفترسة',
+    h1:'ما الفرق؟', d1:'المجلة المنتحَلة تنسخ اسم مجلة حقيقية ورقم ISSN الخاص بها على موقع مزيف. أما المجلة المفترسة فلها اسمها الخاص لكنها تنشر مقابل المال دون تحكيم جاد.',
+    h2:'قبل إرسال المقال', c:['رقم ISSN لا يثبت شيئاً لأنه قابل للنسخ.','انطلق من الرابط الوارد في Scopus أو Web of Science أو DOAJ أو بوابة ISSN وليس من محرك البحث.','تأكد أن معرفات DOI للمقالات الحديثة تقود إلى نفس الموقع.','احذر النطاق الحديث أو المختلف عن الموقع الرسمي.','لا تثق بوعود القبول السريع والدعوات الملحة بالبريد.','تحقق من المجلة والناشر معاً في قوائم المفترسة.'],
+    h3:'ماذا تفعل هذه الأداة', d3:'تقارن العناوين وأرقام ISSN والناشرين والروابط بقوائم DGRSDT وبالنطاق الرسمي في OpenAlex. عدم وجود تطابق لا يعني أن الموقع آمن.',
+    s:'تأكد دائماً في Scopus (scopus.com/sources) أو فهرس معترف به.' }
+};
+const xl = () => X[S.lang] || X.fr;
+function xLabels(){ $$('.xl').forEach(e => e.textContent = xl()[e.dataset.x]); }
+function helpModal(){
+  const x = xl();
+  openModal(x.help, `<h4>${x.h1}</h4><p>${x.d1}</p><h4>${x.h2}</h4><ul>${x.c.map(i => `<li>${i}</li>`).join('')}</ul><h4>${x.h3}</h4><p>${x.d3}</p><div class="banner info">${x.s}</div>`, 'narrow');
+}
+function listModal(){
+  const x = xl();
+  const opts = a => a.map(v => `<option value="${v[0]}">${v[1]}</option>`).join('');
+  openModal(x.list, `<p><select class="sel" id="lc">${opts([['C','C'],['A','A / A+'],['B','B'],['PREDATORY',x.pred]])}</select>
+    <select class="sel" id="ly">${opts([2025,2024,2023,2022,2021,2020,2019,2018,2017,2016].map(y => [y,y]))}</select>
+    <input id="lq" placeholder="${x.filter}" style="padding:6px"></p><div id="lo"></div>
+    <p><button class="btn sm" id="lp">◀</button> <span id="ln"></span> <button class="btn sm" id="lx">▶</button></p>`);
+  let page = 1, pages = 1, seq = 0, timer;
+  const load = async () => {
+    const n = ++seq;
+    try {
+      const d = await (await fetch('/api/list?' + new URLSearchParams({ year: $('#ly').value, cat: $('#lc').value, q: $('#lq').value, page }))).json();
+      if(n !== seq || !$('#lo')) return;
+      pages = d.pages;
+      $('#lo').innerHTML = `<div style="overflow-x:auto"><table style="width:100%;font-size:13px">${d.rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>`;
+      $('#ln').textContent = `${page} / ${pages} (${d.total})`;
+    } catch(e) { if($('#lo')) $('#lo').textContent = t('online_err'); }
+  };
+  $('#lc').onchange = $('#ly').onchange = () => { page = 1; load(); };
+  $('#lq').oninput = () => { clearTimeout(timer); timer = setTimeout(() => { page = 1; if($('#lq')) load(); }, 350); };
+  $('#lp').onclick = () => { if(page > 1){ page--; load(); } };
+  $('#lx').onclick = () => { if(page < pages){ page++; load(); } };
+  load();
+}
+function printModal(){
+  document.body.classList.add('print-modal');
+  window.addEventListener('afterprint', () => document.body.classList.remove('print-modal'), { once: true });
+  window.print();
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-pubcheck]');
+  if(!b) return;
+  pubModal(); $('#pubIn').value = b.dataset.pubcheck; $('#pubGo').click();
+});
+$('#fab').onclick = () => window.open('/guide?lang=' + S.lang, '_blank');
+$('#lang').addEventListener('change', xLabels);
+xLabels();
 </script>
 </body>
 </html>
