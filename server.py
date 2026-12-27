@@ -68,7 +68,7 @@ def ensure_database():
 
 C_PATH = APP_DIR / "categorie_c_442.psv"
 C_EFFECTIVE = date(2021, 4, 22)
-C_YEARS = (2021, 2022, 2023, 2024, 2025)  # assumes no later amendment
+C_YEARS = (2021, 2022, 2023, 2024, 2025)  # 2025 = current list, checked against ASJP
 ASJP_URL = "https://www.asjp.cerist.dz/en/PresentationRevue/"
 
 
@@ -94,7 +94,7 @@ def load_category_c() -> Dict[int, str]:
                          (fid, "Arrete-n-442-du-22-avril-2021.pdf"))
         lines = [l for l in C_PATH.read_text(encoding="utf-8").splitlines() if l.strip()]
         for n, line in enumerate(lines, 1):
-            title, issn, eissn, asjp, pub = line.split("|")
+            title, issn, eissn, asjp, pub, active = line.split("|")
             key = normalize_name(title)
             issn, eissn = _clean_issn(issn), _clean_issn(eissn)
             if not pub.startswith(("المدرسة", "مدرسة", "مركز", "المركز", "المجلس", "جامعة", "الجمعية", "مؤسسة")):
@@ -121,7 +121,8 @@ def load_category_c() -> Dict[int, str]:
                                    (title, normalize_name(title), pub, issn or None, eissn or None)).lastrowid
                 pub_idx = pub
             conn.execute("INSERT INTO journals_fts(rowid, title, publisher) VALUES (?, ?, ?)", (jid, indexed, pub_idx))
-            for year in C_YEARS:
+            # active = still Category C on ASJP on 27/12/2026; otherwise no C for the current list year
+            for year in (C_YEARS if active == "1" else C_YEARS[:-1]):
                 conn.execute("INSERT INTO journal_listings (journal_id, list_year, category, sub_source, is_scopus, domain, file_id, page, n) "
                              "VALUES (?, ?, 'C', 'ARRETE_442', 0, 'ALL', ?, NULL, ?)", (jid, year, fid, n))
             links[jid] = ASJP_URL + asjp

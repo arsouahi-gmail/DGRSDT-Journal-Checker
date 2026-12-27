@@ -368,9 +368,9 @@ async function doSearch(){
 
   $('#results').innerHTML = `<div class="empty">${esc(t('online_loading'))}</div>`;
   const cNotes = {
-    fr: "Catégorie C : arrêté n° 442, applicable aux articles soumis à partir du 22/04/2021. La liste antérieure (arrêté n° 586) n’est pas encore intégrée.",
-    en: "Category C: Order no. 442, for articles submitted from 22/04/2021. The earlier list (Order no. 586) is not included yet.",
-    ar: "الصنف ج: القرار رقم 442، للمقالات المرسلة ابتداءً من 22/04/2021. القائمة السابقة (القرار 586) غير مدرجة بعد."
+    fr: "Catégorie C : arrêté n° 442, applicable aux articles soumis à partir du 22/04/2021 ; liste en cours vérifiée sur ASJP le 27/12/2026 (274 revues). La liste antérieure (arrêté n° 586) n’est pas encore intégrée.",
+    en: "Category C: Order no. 442, for articles submitted from 22/04/2021; current list checked on ASJP on 27/12/2026 (274 journals). The earlier list (Order no. 586) is not included yet.",
+    ar: "الصنف ج: القرار رقم 442، للمقالات المرسلة ابتداءً من 22/04/2021، مع التحقق من القائمة الحالية على ASJP بتاريخ 27/12/2026 (274 مجلة). القائمة السابقة (القرار 586) غير مدرجة بعد."
   };
   $('#cNote').textContent = (S.category === 'ALL' || S.category === 'C') ? (cNotes[$('#lang').value] || cNotes.fr) : '';
   try {
