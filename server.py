@@ -1,15 +1,18 @@
 """
 server.py
 Lightweight FastAPI server for DGRSDT CUN Assistant.
-Compatible with standard free-tier hosting (Render, Koyeb, PythonAnywhere).
+Optimized for cloud hosting (Render, Koyeb, PythonAnywhere).
 """
 
 import functools
+import gzip
 import json
 import os
 import re
+import shutil
 import sqlite3
 import unicodedata
+from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
@@ -18,8 +21,6 @@ from urllib.parse import urlparse
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, FileResponse
 from pydantic import BaseModel
-import gzip
-import shutil
 
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = APP_DIR / "dgrsdt_journals.sqlite"
@@ -29,20 +30,72 @@ OPTIONS_PATH = APP_DIR / "options.json"
 STATIC_DIR = APP_DIR / "static"
 
 
+# ==============================================================================
+# 1. DATABASE EXTRACTION & STARTUP VERIFICATION
+# ==============================================================================
 
-GZ_DB_PATH = APP_DIR / "dgrsdt_journals.sqlite.gz"
+def ensure_database():
+    """Extracts .gz database if .sqlite is missing or empty, with clear logging."""
+    print("=== [DATABASE CHECK] ===")
+    print(f"Current working directory : {Path.cwd()}")
+    print(f"App directory             : {APP_DIR}")
 
-# If the uncompressed database doesn't exist, extract it from .gz automatically
-if not DB_PATH.exists() and GZ_DB_PATH.exists():
-    print(f"Extracting {GZ_DB_PATH.name} to {DB_PATH.name}...")
-    with gzip.open(GZ_DB_PATH, "rb") as f_in:
-        with open(DB_PATH, "wb") as f_out:
-            shutil.copyfileobj(f_in, f_out)
-    print("Database extracted successfully.")
-    
-app = FastAPI(title="CUN Assistant — DGRSDT Search API")
+    # Check if a valid .sqlite already exists (> 5 MB)
+    if DB_PATH.exists() and DB_PATH.stat().st_size > 5 * 1024 * 1024:
+        print(f"✓ Found existing database: {DB_PATH.name} ({DB_PATH.stat().st_size / (1024*1024):.1f} MB)")
+        return
 
-# --- Catalog & Configuration Loading ---
+    # Look for .sqlite.gz (case-insensitive search in APP_DIR and root)
+    gz_candidates = list(APP_DIR.glob("*dgrsdt*.sqlite.gz")) + list(Path.cwd().glob("*dgrsdt*.sqlite.gz"))
+    if not gz_candidates:
+        gz_candidates = list(APP_DIR.glob("*.gz")) + list(Path.cwd().glob("*.gz"))
+
+    if not gz_candidates:
+        print("✗ ERROR: No .sqlite.gz file found in repository!")
+        print("Files present in directory:", [f.name for f in APP_DIR.iterdir()])
+        return
+
+    gz_file = gz_candidates[0]
+    print(f"Found archive: {gz_file.name} ({gz_file.stat().st_size / (1024*1024):.1f} MB)")
+
+    # Check if it's a Git LFS pointer text file (happens if Git LFS wasn't pulled)
+    with open(gz_file, "rb") as check_f:
+        header = check_f.read(100)
+        if b"version https://git-lfs" in header:
+            print("✗ ERROR: The .gz file on GitHub is a Git LFS text pointer, not the actual binary data.")
+            return
+
+    try:
+        tmp_db = DB_PATH.with_suffix(".tmp")
+        print(f"Decompressing {gz_file.name} to {DB_PATH.name}...")
+        with gzip.open(gz_file, "rb") as f_in:
+            with open(tmp_db, "wb") as f_out:
+                shutil.copyfileobj(f_in, f_out, length=1024 * 1024)
+
+        if tmp_db.exists() and tmp_db.stat().st_size > 1024 * 1024:
+            if DB_PATH.exists():
+                DB_PATH.unlink()
+            tmp_db.replace(DB_PATH)
+            print(f"✓ Database successfully extracted: {DB_PATH.name} ({DB_PATH.stat().st_size / (1024*1024):.1f} MB)")
+        else:
+            print("✗ ERROR: Decompressed file is too small or corrupt.")
+    except Exception as exc:
+        print(f"✗ ERROR during decompression: {exc}")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    ensure_database()
+    yield
+
+
+app = FastAPI(title="CUN Assistant — DGRSDT Search API", lifespan=lifespan)
+
+
+# ==============================================================================
+# 2. CATALOGS & REGULATORY CONFIGURATION
+# ==============================================================================
+
 def load_json(path: Path, default):
     if path.exists():
         try:
@@ -87,7 +140,48 @@ OMITTED_C_NOTICE = (
     "sont temporairement omises (annexes scannées — OCR ultérieur)."
 )
 
-# --- Normalization and Query Helpers ---
+# Text definitions for the /guide endpoint
+GUIDE_TXT = {
+    "fr": {
+        "t": "Quelle liste DGRSDT s’applique ?", "d": "Date de soumission de l’article", "r": "Liste applicable",
+        "none": "Hors des périodes couvertes", "w": "Périodes de soumission", "y": "Liste", "p": "Période",
+        "s": "C’est la date de soumission qui compte, pas la date de publication.",
+        "st": "Sciences et technologies", "stx": "Minimum : B Scopus (A et A+ acceptées). B hors Scopus et C non recevables. Règle Scopus applicable depuis le {st}.",
+        "sh": "Sciences humaines et sociales", "shx": "Minimum : C. A+, A et toutes les B sont acceptées. B hors Scopus : revues gratuites uniquement depuis le {free}.",
+        "pr": "Revues et éditeurs prédateurs", "prx": "La revue ou l’éditeur prédateur rend l’article non recevable, même si la revue est en A ou A+.",
+        "c": "Une revue qui ne publie que des actes de conférences n’est pas recevable (rappel de l’UMC Constantine).",
+        "n": "Résumé d’aide : la note officielle de la DGRSDT fait foi. Certaines universités indiquent des dates différentes d’un jour ou plus.",
+        "b": "Retour à la recherche"
+    },
+    "en": {
+        "t": "Which DGRSDT list applies?", "d": "Article submission date", "r": "Applicable list",
+        "none": "Outside the covered periods", "w": "Submission periods", "y": "List", "p": "Period",
+        "s": "The submission date counts, not the publication date.",
+        "st": "Science and technology", "stx": "Minimum: B Scopus (A and A+ accepted). Non-Scopus B and C are not admissible. Scopus rule in force since {st}.",
+        "sh": "Humanities and social sciences", "shx": "Minimum: C. A+, A and all B are accepted. Non-Scopus B: free-to-publish journals only since {free}.",
+        "pr": "Predatory journals and publishers", "prx": "A predatory journal or publisher makes the article non-admissible, even for an A or A+ journal.",
+        "c": "A journal publishing only conference proceedings is not admissible (reminder from UMC Constantine).",
+        "n": "This is a summary: the official DGRSDT note prevails. Some universities give dates differing by a day or more.",
+        "b": "Back to search"
+    },
+    "ar": {
+        "t": "ما هي قائمة DGRSDT المعتمدة؟", "d": "تاريخ إرسال المقال", "r": "القائمة المعتمدة",
+        "none": "خارج الفترات المغطاة", "w": "فترات الإرسال", "y": "القائمة", "p": "الفترة",
+        "s": "العبرة بتاريخ إرسال المقال وليس بتاريخ نشره.",
+        "st": "العلوم والتكنولوجيا", "stx": "الحد الأدنى: B Scopus (مع قبول A و A+). لا تقبل B خارج Scopus ولا C. قاعدة Scopus سارية منذ {st}.",
+        "sh": "العلوم الإنسانية والاجتماعية", "shx": "الحد الأدنى: C. تقبل A+ و A وكل B. مجلات B خارج Scopus: المجانية فقط منذ {free}.",
+        "pr": "المجلات والناشرون المفترسون", "prx": "المجلة أو الناشر المفترس يجعل المقال غير مقبول حتى لو كانت المجلة في A أو A+.",
+        "c": "المجلة التي تنشر أعمال المؤتمرات فقط غير مقبولة (تذكير من جامعة قسنطينة 1).",
+        "n": "هذا ملخص، والمرجع هو المراسلة الرسمية لـ DGRSDT. تعطي بعض الجامعات تواريخ تختلف بيوم أو أكثر.",
+        "b": "العودة إلى البحث"
+    }
+}
+
+
+# ==============================================================================
+# 3. HELPER FUNCTIONS & REGULATORY ENGINE
+# ==============================================================================
+
 def normalize_name(text: Optional[str]) -> str:
     if not text:
         return ""
@@ -127,8 +221,7 @@ _GENERIC_PUB_TOKENS = {
     "global", "world", "american", "european", "open", "access", "medical", "medicine", "education", "educational",
     "technology", "technologies", "engineering", "institute", "society", "association", "group", "company", "center",
     "centre", "online", "digital", "universal", "national", "natural", "life", "health", "computer", "business",
-    "management", "studies", "review", "reviews", "library", "network", "foundation", "council", "consortium",
-    "house", "media", "ltd", "inc", "llc", "limited", "the", "of", "and", "for", "in", "new", "asian", "african"
+    "management", "studies", "review", "reviews", "library", "network", "foundation", "council", "consortium"
 }
 
 @functools.lru_cache(maxsize=1024)
@@ -156,14 +249,7 @@ def pred_publisher_matches(journal_pub_norm: str, p_raw: str) -> bool:
             return True
     return False
 
-# --- Regulatory Verification Logic ---
-def build_regulatory_note(
-    entries: List[dict],
-    pred_publishers: List[str],
-    domain_filter: str,
-    sub_date: Optional[date],
-    list_year: Optional[int],
-) -> dict:
+def build_regulatory_note(entries: List[dict], pred_publishers: List[str], domain_filter: str, sub_date: Optional[date], list_year: Optional[int]) -> dict:
     reg = CATALOG.get("regulatory_dates", {})
     st_scopus_dt = datetime.strptime(reg.get("st_scopus_only_effective", "2025-01-05"), "%Y-%m-%d").date()
     free_b_dt = datetime.strptime(reg.get("non_scopus_b_free_only_effective", "2025-05-26"), "%Y-%m-%d").date()
@@ -193,12 +279,7 @@ def build_regulatory_note(
 
     if "A+" in cats or "A" in cats:
         rank = "A+" if "A+" in cats else "A"
-        sup_note = ""
-        if domain_filter == "ST":
-            sup_note = " Supérieure au seuil minimal requis en ST (B-Scopus)."
-        elif domain_filter == "SHS":
-            sup_note = " Supérieure au seuil minimal requis en SHS (Catégorie C)."
-
+        sup_note = " Supérieure au seuil minimal requis en ST (B-Scopus)." if domain_filter == "ST" else (" Supérieure au seuil minimal requis en SHS (Catégorie C)." if domain_filter == "SHS" else "")
         return {
             "badge": f"Catégorie {rank} (Supérieure)",
             "color": "emerald",
@@ -279,12 +360,13 @@ def build_regulatory_note(
         "citations": citations,
     }
 
-# --- Database Caching & Context ---
 _CTX: Dict[str, Any] = {}
 
 def get_db():
+    if not DB_PATH.exists() or DB_PATH.stat().st_size < 1024 * 1024:
+        ensure_database()
     if not DB_PATH.exists():
-        raise HTTPException(status_code=503, detail="Database file missing. Run shrink_database.py first.")
+        raise HTTPException(status_code=503, detail="Database file missing or corrupt. Check /api/debug.")
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
@@ -295,30 +377,16 @@ def get_context(conn: sqlite3.Connection):
         cur = conn.cursor()
         years = sorted(r[0] for r in cur.execute("SELECT DISTINCT list_year FROM journal_listings WHERE category IN ('A','A+','B','C')"))
         pred_titles: Dict[str, set] = {}
-        for r in cur.execute("""
-            SELECT j.title_norm, l.list_year 
-            FROM journals j 
-            JOIN journal_listings l ON l.journal_id = j.id 
-            WHERE l.category = 'PREDATORY_JOURNAL'
-        """):
+        for r in cur.execute("SELECT j.title_norm, l.list_year FROM journals j JOIN journal_listings l ON l.journal_id = j.id WHERE l.category = 'PREDATORY_JOURNAL'"):
             pred_titles.setdefault(r[0], set()).add(r[1])
 
         files = dict(cur.execute("SELECT id, file_path FROM list_files"))
         pp = {(r[0], r[1]): (r[2], r[3], r[4]) for r in cur.execute("SELECT list_year, publisher, file_id, page, n FROM predatory_publishers")}
         sc = {r[0]: (r[1], r[2], r[3]) for r in cur.execute("SELECT issn, source_id, publisher, active FROM scopus_sources")}
-        
-        sources = [{"category": c, "source": s, "years": n} for c, s, n in cur.execute("""
-            SELECT category, sub_source, COUNT(DISTINCT list_year) 
-            FROM journal_listings 
-            WHERE category IN ('A','A+','B','C') 
-            GROUP BY category, sub_source
-        """)]
+        sources = [{"category": c, "source": s, "years": n} for c, s, n in cur.execute("SELECT category, sub_source, COUNT(DISTINCT list_year) FROM journal_listings WHERE category IN ('A','A+','B','C') GROUP BY category, sub_source")]
 
         _CTX.clear()
-        _CTX.update({
-            "mtime": mtime, "years": years, "pred_titles": pred_titles,
-            "files": files, "pp": pp, "scopus": sc, "sources": sources
-        })
+        _CTX.update({"mtime": mtime, "years": years, "pred_titles": pred_titles, "files": files, "pp": pp, "scopus": sc, "sources": sources})
     return _CTX
 
 _STATUS_MAP = {"red": "bad", "amber": "warn", "gray": "none"}
@@ -341,12 +409,7 @@ def format_journal_payload(j_row: dict, listings: List[dict], ctx: dict, pred_pu
     for l in listings:
         by_year.setdefault(l["list_year"], []).append(l)
 
-    title = j_row["title"]
-    publisher = j_row["publisher"]
-    issn = j_row["issn"]
-    eissn = j_row["eissn"]
-    tnorm = j_row["title_norm"]
-
+    title, publisher, issn, eissn, tnorm = j_row["title"], j_row["publisher"], j_row["issn"], j_row["eissn"], j_row["title_norm"]
     exp_years = [int(y) for y in CATALOG.get("expected_years", [])]
     years = sorted(set(exp_years) | set(by_year) | {ref_year}, reverse=True)
     has_lists = set(ctx["years"])
@@ -378,12 +441,8 @@ def format_journal_payload(j_row: dict, listings: List[dict], ctx: dict, pred_pu
             "scopus": any(e["is_scopus"] == 1 for e in b_ents),
             "pred_journal": "PREDATORY_JOURNAL" in cats, "pred_publishers": hits,
             "nodata": (not ents) and (y not in has_lists) and not hits,
+            "refs": [{"id": e["file_id"], "file": Path(ctx["files"].get(e["file_id"], "")).name, "page": e.get("page"), "n": e.get("n"), "src": e["sub_source"]} for e in ents if e.get("file_id")]
         }
-
-        item["refs"] = [
-            {"id": e["file_id"], "file": Path(ctx["files"].get(e["file_id"], "")).name, "page": e.get("page"), "n": e.get("n"), "src": e["sub_source"]}
-            for e in ents if e.get("file_id")
-        ]
 
         for name, yy in found.items():
             r_ = ctx["pp"].get((yy, name))
@@ -421,7 +480,59 @@ def format_journal_payload(j_row: dict, listings: List[dict], ctx: dict, pred_pu
         "scopus_pub": sc[1], "scopus_active": sc[2],
     }
 
-# --- API Endpoints ---
+
+# ==============================================================================
+# 4. API & WEB ROUTES
+# ==============================================================================
+
+@app.get("/api/debug")
+def api_debug():
+    """Diagnostic endpoint to inspect files and database status on Render."""
+    files = {f.name: f"{f.stat().st_size / (1024*1024):.2f} MB" for f in APP_DIR.iterdir() if f.is_file()}
+    db_ok = DB_PATH.exists() and DB_PATH.stat().st_size > 5 * 1024 * 1024
+    row_count = 0
+    if db_ok:
+        try:
+            conn = sqlite3.connect(DB_PATH)
+            row_count = conn.execute("SELECT COUNT(*) FROM journals").fetchone()[0]
+            conn.close()
+        except Exception as e:
+            row_count = f"Error: {e}"
+
+    return {
+        "cwd": str(Path.cwd()),
+        "app_dir": str(APP_DIR),
+        "database_exists": DB_PATH.exists(),
+        "database_size_mb": round(DB_PATH.stat().st_size / (1024 * 1024), 2) if DB_PATH.exists() else 0,
+        "journals_count": row_count,
+        "files_in_app_dir": files
+    }
+
+@app.get("/guide", response_class=HTMLResponse)
+def guide(lang: str = "fr"):
+    """Interactive submission window and eligibility conditions guide."""
+    lang = lang if lang in GUIDE_TXT else "fr"
+    x, dates = GUIDE_TXT[lang], CATALOG.get("regulatory_dates", {})
+    dmy = lambda d: "/".join(reversed(str(d).split("-"))) if d else "…"
+    st, free = dmy(dates.get("st_scopus_only_effective")), dmy(dates.get("non_scopus_b_free_only_effective"))
+    wins = CATALOG.get("submission_windows", [])
+    rows = "".join(f"<tr data-a='{w['start']}' data-z='{w.get('end') or '9999-12-31'}' data-y='{w['year']}'><td><b>{w['year']}</b></td>"
+                   f"<td><bdi>{dmy(w['start'])} → {dmy(w.get('end'))}</bdi></td></tr>" for w in wins)
+    cards = "".join(f"<section><h3>{x[k]}</h3><p>{x[k + 'x'].format(st=st, free=free)}</p></section>" for k in ("st", "sh", "pr"))
+    langs = " · ".join(f"<a href='/guide?lang={k}'>{v}</a>" for k, v in (("fr", "Français"), ("en", "English"), ("ar", "العربية")))
+    return f"""<!doctype html><html lang="{lang}" dir="{'rtl' if lang == 'ar' else 'ltr'}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{x['t']}</title><style>
+:root{{color-scheme:light dark;--a:#2563eb}}body{{font:16px/1.6 system-ui,sans-serif;max-width:760px;margin:auto;padding:16px}}
+section{{border:1px solid #8884;border-radius:14px;padding:4px 18px;margin:14px 0}}h3{{margin:10px 0 0}}
+input{{font:inherit;padding:8px;border-radius:8px}}#res{{font-size:1.5em;color:var(--a);font-weight:700}}
+table{{width:100%;border-collapse:collapse}}td,th{{padding:6px;border-bottom:1px solid #8884;text-align:start}}tr.on{{background:#2563eb33}}a{{color:var(--a)}}
+</style></head><body><p>{langs} · <a href="/">{x['b']}</a></p><h1>{x['t']}</h1>
+<section><p><label>{x['d']}<br><input type="date" id="d"></label></p><p id="res"></p><p>{x['s']}</p></section>
+<section><h3>{x['w']}</h3><table><tr><th>{x['y']}</th><th>{x['p']}</th></tr>{rows}</table></section>
+{cards}<p>{x['c']}</p><p><small>{x['n']}</small></p>
+<script>const d=document.getElementById('d'),n=new Date();d.value=new Date(n-n.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+function f(){{let y='';document.querySelectorAll('tr[data-y]').forEach(r=>{{const on=d.value>=r.dataset.a&&d.value<=r.dataset.z;r.classList.toggle('on',on);if(on)y=r.dataset.y;}});
+document.getElementById('res').textContent=y?{json.dumps(x['r'])}+' : '+y:{json.dumps(x['none'])};}}d.oninput=f;f();</script></body></html>"""
 
 @app.get("/api/meta")
 def api_meta():
@@ -457,7 +568,6 @@ def api_journals(
         pred_pubs.setdefault(r["list_year"], []).append((r["publisher"], r["publisher_norm"]))
     windows = {int(w["year"]): w["label"] for w in CATALOG.get("submission_windows", [])}
 
-    # Build Filter Query
     where, params = [], []
     if category == "A":
         where.append("l.category IN ('A', 'A+')")
@@ -476,39 +586,27 @@ def api_journals(
         params.append(source)
 
     filter_join = f"JOIN journal_listings l ON l.journal_id = j.id AND ({' AND '.join(where)})" if where else ""
-
     issn_q = is_partial_or_full_issn(q)
+
     if issn_q:
-        sql = f"""
-            SELECT DISTINCT j.* FROM journals j {filter_join}
-            WHERE (j.issn GLOB ? OR j.eissn GLOB ?)
-            LIMIT ?
-        """
+        sql = f"SELECT DISTINCT j.* FROM journals j {filter_join} WHERE (j.issn GLOB ? OR j.eissn GLOB ?) LIMIT ?"
         j_rows = conn.execute(sql, [f"{issn_q}*", f"{issn_q}*"] + params + [limit + 1]).fetchall()
     else:
         fts = build_fts_query(q)
         if not fts:
             conn.close()
             return {"results": [], "reference_year": ref_year, "total_groups": 0, "truncated": False}
-        sql = f"""
-            SELECT DISTINCT j.* FROM journals_fts fts
-            JOIN journals j ON j.id = fts.rowid
-            {filter_join}
-            WHERE journals_fts MATCH ?
-            LIMIT ?
-        """
+        sql = f"SELECT DISTINCT j.* FROM journals_fts fts JOIN journals j ON j.id = fts.rowid {filter_join} WHERE journals_fts MATCH ? LIMIT ?"
         j_rows = conn.execute(sql, params + [fts, limit + 1]).fetchall()
 
     truncated = len(j_rows) > limit
     j_rows = j_rows[:limit]
-
-    # Fetch all listings for returned journals
     results = []
+
     if j_rows:
         j_ids = [r["id"] for r in j_rows]
         ph = ",".join("?" * len(j_ids))
         all_listings = conn.execute(f"SELECT * FROM journal_listings WHERE journal_id IN ({ph})", j_ids).fetchall()
-        
         listings_by_jid = {}
         for l in all_listings:
             listings_by_jid.setdefault(l["journal_id"], []).append(dict(l))
@@ -581,12 +679,7 @@ def api_publisher_check(name: str):
         return out
 
     conn = get_db()
-    rows = conn.execute("""
-        SELECT p.publisher, p.list_year, p.file_id, p.page, p.n, l.file_path 
-        FROM predatory_publishers p 
-        LEFT JOIN list_files l ON l.id = p.file_id 
-        ORDER BY p.list_year DESC
-    """).fetchall()
+    rows = conn.execute("SELECT p.publisher, p.list_year, p.file_id, p.page, p.n, l.file_path FROM predatory_publishers p LEFT JOIN list_files l ON l.id = p.file_id ORDER BY p.list_year DESC").fetchall()
     conn.close()
 
     for pub, year, fid, page, n, path in rows:
@@ -612,7 +705,7 @@ def api_check_url(url: str = Query(..., min_length=3)):
         host = urlparse(u).hostname or ""
     except ValueError:
         return {"error": "invalid_url"}
-    
+
     host = host.lower().rstrip(".")
     if host.startswith("www."):
         host = host[4:]
@@ -634,7 +727,6 @@ def api_check_url(url: str = Query(..., min_length=3)):
     verdict = "listed" if matches else ("suspect" if signals else "no_match")
     return {"host": host, "registrable": reg, "matches": matches, "signals": signals, "verdict": verdict, "db_has_urls": True}
 
-# --- Serve Static Frontend ---
 @app.get("/", response_class=HTMLResponse)
 def index():
     html_file = STATIC_DIR / "index.html"
