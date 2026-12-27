@@ -43,3 +43,9 @@ desktop.ini
 .idea/
 *.swp
 *.swo
+
+# Ignore the uncompressed 50MB file
+dgrsdt_journals.sqlite
+
+# Keep the compressed file
+!dgrsdt_journals.sqlite.gz
