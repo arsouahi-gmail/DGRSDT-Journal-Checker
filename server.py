@@ -18,6 +18,8 @@ from urllib.parse import urlparse
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, FileResponse
 from pydantic import BaseModel
+import gzip
+import shutil
 
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = APP_DIR / "dgrsdt_journals.sqlite"
@@ -26,6 +28,18 @@ LINKS_PATH = APP_DIR / "link_templates.json"
 OPTIONS_PATH = APP_DIR / "options.json"
 STATIC_DIR = APP_DIR / "static"
 
+
+
+GZ_DB_PATH = APP_DIR / "dgrsdt_journals.sqlite.gz"
+
+# If the uncompressed database doesn't exist, extract it from .gz automatically
+if not DB_PATH.exists() and GZ_DB_PATH.exists():
+    print(f"Extracting {GZ_DB_PATH.name} to {DB_PATH.name}...")
+    with gzip.open(GZ_DB_PATH, "rb") as f_in:
+        with open(DB_PATH, "wb") as f_out:
+            shutil.copyfileobj(f_in, f_out)
+    print("Database extracted successfully.")
+    
 app = FastAPI(title="CUN Assistant — DGRSDT Search API")
 
 # --- Catalog & Configuration Loading ---
