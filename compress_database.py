@@ -1,0 +1,1 @@
+import gzip, shutil; print('Compressing...'); shutil.copyfileobj(open('dgrsdt_compact.sqlite', 'rb'), gzip.open('dgrsdt_journals.sqlite.gz', 'wb')); print('Done!')
